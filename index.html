@@ -37,14 +37,14 @@ dialog{border:0;border-radius:10px;width:min(480px,94%);padding:18px}
 </style>
 </head>
 <body>
-<header><h1>💰 Aplikasi Bisyarah</h1>
+<header><h1>💰 Penggajian Pesantren</h1>
   <div id="alat" hidden><button class="kecil abu" id="muat">Muat ulang</button><button class="kecil abu" id="keluar">Keluar</button></div>
 </header>
 
 <main id="masuk">
   <form class="kartu" id="fMasuk">
     <h2>Masuk</h2>
-    <label>URL Web App GAS<input id="url" type="url" required placeholder="https://script.google.com/macros/s/AKfycbwZzDaBB7_pto6OVd0gcIm5axWLHhjvfDVycBN4jhqldAPim0G-DWj4sk1bN_02S3Ub6w/exec"></label>
+    <label>URL Web App GAS<input id="url" type="url" required placeholder="https://script.google.com/macros/s/.../exec"></label>
     <label>Kata kunci<input id="kunci" type="password" required></label>
     <button>Masuk</button>
   </form>
@@ -68,9 +68,9 @@ const rp = n => (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString(
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const KATEGORI = { mengajar:'Mengajar', ekstra:'Kegiatan Ekstra', lain:'Kegiatan Lain', potongan:'Potongan' };
 const SATUAN = ['jam', 'pertemuan', 'kegiatan', 'hari', 'bulan', 'kali'];
-const TAB = { beranda:'Beranda', input:'Input Bulanan', gaji:'Gaji & Slip', pegawai:'Pegawai', kegiatan:'Kegiatan' };
+const TAB = { beranda:'Beranda', input:'Input Bulanan', gaji:'Gaji & Slip', pegawai:'Pegawai', kegiatan:'Kegiatan', tingkatan:'Tingkatan' };
 
-let db = { Pegawai:[], Kegiatan:[], Realisasi:[], Slip:[] };
+let db = { Tingkatan:[], Pegawai:[], Kegiatan:[], Realisasi:[], Slip:[] };
 let tab = 'beranda', edit = null;
 const hariIni = new Date();
 let bulan = hariIni.getFullYear() + '-' + String(hariIni.getMonth() + 1).padStart(2, '0');
@@ -86,7 +86,10 @@ async function api(isi) {
     return j;
   } finally { $('#tunggu').style.display = 'none'; }
 }
-async function muatSemua() { db = (await api({ aksi:'semua' })).data; }
+async function muatSemua() {
+  db = (await api({ aksi:'semua' })).data;
+  if (!db.Tingkatan) { db.Tingkatan = []; throw new Error('Code.gs masih versi lama. Perbarui lalu deploy New version.'); }
+}
 async function simpan(tabel, data) {
   await api({ aksi:'simpan', tabel, data });
   const i = db[tabel].findIndex(x => x.id === data.id);
@@ -102,6 +105,22 @@ function pesan(t) {
 }
 
 /* ---------- perhitungan gaji ---------- */
+const namaTingkat = id => (db.Tingkatan.find(t => t.id === id) || {}).nama || '';
+const petaTarif = k => { try { return JSON.parse(k.tarifTingkat || '{}'); } catch (_) { return {}; } };
+// tarif khusus tingkatan pegawai; kalau kosong pakai tarif umum
+function tarifUntuk(k, pid) {
+  const p = db.Pegawai.find(x => x.id === pid);
+  const khusus = p ? petaTarif(k)[p.tingkatanId] : undefined;
+  return khusus ?? k.tarif;
+}
+function isiOpsiKegiatan() {
+  const f = $('#fInput'); if (!f) return;
+  const pid = f.elements.pegawaiId.value;
+  [...f.elements.kegiatanId.options].forEach(o => {
+    const k = db.Kegiatan.find(x => x.id === o.value);
+    if (k) o.textContent = pid ? `${k.nama} (${rp(tarifUntuk(k, pid))}/${k.satuan})` : k.nama;
+  });
+}
 const slipDari = pid => db.Slip.find(s => s.bulan === bulan && s.pegawaiId === pid);
 function hitung(p) {
   const rincian = [{ kategori:'tetap', nama:'Gaji Tetap', jumlah:1, satuan:'bulan', tarif:p.gajiTetap, subtotal:p.gajiTetap }];
@@ -149,12 +168,13 @@ const HALAMAN = {
     return `<form class="kartu" id="fPegawai"><h2>${edit ? 'Ubah' : 'Tambah'} Pegawai</h2><div class="grid">
       <label>Nama<input name="nama" required value="${esc(p.nama)}"></label>
       <label>Jabatan<input name="jabatan" value="${esc(p.jabatan)}"></label>
+      <label>Tingkatan<select name="tingkatanId"><option value="">- tanpa tingkatan -</option>${opsi(db.Tingkatan.map(t => [t.id, t.nama]), p.tingkatanId)}</select></label>
       <label>Gaji tetap per bulan (Rp)<input name="gajiTetap" type="number" min="0" required value="${p.gajiTetap ?? 0}"></label>
       <label>No. WhatsApp<input name="noWa" inputmode="tel" value="${esc(p.noWa)}"></label>
       <label>Status<select name="aktif">${opsi([['ya','Aktif'],['tidak','Nonaktif']], p.aktif)}</select></label>
       </div>${tombolForm()}</form>
       <div class="kartu">${tabel('<th>Nama</th><th class="r">Gaji tetap</th><th></th>',
-        db.Pegawai.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc(x.jabatan)}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.gajiTetap)}</td><td>${aksi('Pegawai', x.id)}</td></tr>`).join(''))}</div>`;
+        db.Pegawai.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc([namaTingkat(x.tingkatanId), x.jabatan].filter(Boolean).join(' · '))}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.gajiTetap)}</td><td>${aksi('Pegawai', x.id)}</td></tr>`).join(''))}</div>`;
   },
   kegiatan() {
     const k = db.Kegiatan.find(x => x.id === edit) || { aktif:'ya', kategori:'mengajar', satuan:'jam' };
@@ -162,11 +182,19 @@ const HALAMAN = {
       <label>Nama kegiatan<input name="nama" required value="${esc(k.nama)}" placeholder="Mis. Mengajar Diniyah"></label>
       <label>Kategori<select name="kategori">${opsi(Object.entries(KATEGORI), k.kategori)}</select></label>
       <label>Satuan<select name="satuan">${opsi(SATUAN.map(s => [s, s]), k.satuan)}</select></label>
-      <label>Tarif per satuan (Rp)<input name="tarif" type="number" min="0" required value="${k.tarif ?? ''}"></label>
+      <label>Tarif umum per satuan (Rp)<input name="tarif" type="number" min="0" required value="${k.tarif ?? ''}"></label>
       <label>Status<select name="aktif">${opsi([['ya','Aktif'],['tidak','Nonaktif']], k.aktif)}</select></label>
+      ${db.Tingkatan.map(t => `<label>Tarif ${esc(t.nama)} (Rp)<input name="t_${esc(t.id)}" type="number" min="0" value="${petaTarif(k)[t.id] ?? ''}" placeholder="ikut tarif umum"></label>`).join('')}
       </div>${tombolForm()}</form>
       <div class="kartu">${tabel('<th>Kegiatan</th><th class="r">Tarif</th><th></th>',
-        db.Kegiatan.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc(KATEGORI[x.kategori])}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.tarif)}/${esc(x.satuan)}</td><td>${aksi('Kegiatan', x.id)}</td></tr>`).join(''))}</div>`;
+        db.Kegiatan.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc(KATEGORI[x.kategori])}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.tarif)}/${esc(x.satuan)}${db.Tingkatan.filter(t => petaTarif(x)[t.id] !== undefined).map(t => `<div class="redup">${esc(t.nama)}: ${rp(petaTarif(x)[t.id])}</div>`).join('')}</td><td>${aksi('Kegiatan', x.id)}</td></tr>`).join(''))}</div>`;
+  },
+  tingkatan() {
+    const t = db.Tingkatan.find(x => x.id === edit) || {};
+    return `<form class="kartu" id="fTingkatan"><h2>${edit ? 'Ubah' : 'Tambah'} Tingkatan</h2>
+      <label>Nama tingkatan<input name="nama" required value="${esc(t.nama)}" placeholder="Mis. Guru Senior"></label>${tombolForm()}</form>
+      <div class="kartu">${tabel('<th>Tingkatan</th><th></th>',
+        db.Tingkatan.map(x => `<tr><td>${esc(x.nama)}</td><td class="r">${aksi('Tingkatan', x.id)}</td></tr>`).join(''))}</div>`;
   },
   input() {
     const r = db.Realisasi.find(x => x.id === edit) || {};
@@ -176,7 +204,7 @@ const HALAMAN = {
     return `<form class="kartu" id="fInput"><h2>${edit ? 'Ubah' : 'Catat'} Kegiatan</h2><div class="grid">
       ${pilihBulan()}
       <label>Pegawai<select name="pegawaiId" required><option value="">- pilih -</option>${opsi(pg.map(p => [p.id, p.nama]), r.pegawaiId)}</select></label>
-      <label>Kegiatan<select name="kegiatanId" required><option value="">- pilih -</option>${opsi(kg.map(k => [k.id, `${k.nama} (${rp(k.tarif)}/${k.satuan})`]), r.kegiatanId)}</select></label>
+      <label>Kegiatan<select name="kegiatanId" required><option value="">- pilih -</option>${opsi(kg.map(k => [k.id, k.nama]), r.kegiatanId)}</select></label>
       <label>Jumlah<input name="jumlah" type="number" min="0.01" step="0.01" required value="${r.jumlah ?? ''}"></label>
       <label>Keterangan<input name="keterangan" value="${esc(r.keterangan)}"></label>
       </div>${tombolForm()}</form>
@@ -194,6 +222,7 @@ const HALAMAN = {
 function render() {
   $('#nav').innerHTML = Object.entries(TAB).map(([k, t]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}</button>`).join('');
   $('#isi').innerHTML = HALAMAN[tab]();
+  isiOpsiKegiatan();
 }
 
 /* ---------- slip gaji ---------- */
@@ -247,13 +276,18 @@ document.addEventListener('submit', e => {
     }
     const id = edit || uid();
     if (f.id === 'fPegawai') await simpan('Pegawai', { id, ...v, gajiTetap: Number(v.gajiTetap) });
-    if (f.id === 'fKegiatan') await simpan('Kegiatan', { id, ...v, tarif: Number(v.tarif) });
+    if (f.id === 'fTingkatan') await simpan('Tingkatan', { id, nama:v.nama });
+    if (f.id === 'fKegiatan') {
+      const khusus = {};
+      db.Tingkatan.forEach(t => { if (v['t_' + t.id]) khusus[t.id] = Number(v['t_' + t.id]); });
+      await simpan('Kegiatan', { id, nama:v.nama, kategori:v.kategori, satuan:v.satuan, aktif:v.aktif, tarif:Number(v.tarif), tarifTingkat:JSON.stringify(khusus) });
+    }
     if (f.id === 'fInput') {
       if (slipDari(v.pegawaiId)) throw new Error('Gaji bulan ini sudah dibayar. Batalkan dulu di menu Gaji.');
       const k = db.Kegiatan.find(x => x.id === v.kegiatanId);
       const lama = db.Realisasi.find(x => x.id === edit);
       // tarif disalin saat dicatat, jadi perubahan tarif tidak mengubah data lama
-      const asal = lama && lama.kegiatanId === k.id ? lama : { namaKegiatan:k.nama, kategori:k.kategori, satuan:k.satuan, tarif:k.tarif };
+      const asal = lama && lama.kegiatanId === k.id && lama.pegawaiId === v.pegawaiId ? lama : { namaKegiatan:k.nama, kategori:k.kategori, satuan:k.satuan, tarif:tarifUntuk(k, v.pegawaiId) };
       await simpan('Realisasi', { id, bulan, pegawaiId:v.pegawaiId, kegiatanId:k.id, namaKegiatan:asal.namaKegiatan, kategori:asal.kategori, satuan:asal.satuan, tarif:asal.tarif, jumlah:Number(v.jumlah), keterangan:v.keterangan });
     }
     edit = null; render(); pesan('Tersimpan');
@@ -273,6 +307,7 @@ document.addEventListener('click', e => {
     else if (d.hapus) {
       const kunciRef = { Pegawai:'pegawaiId' }[d.hapus];
       if (kunciRef && [...db.Realisasi, ...db.Slip].some(x => x[kunciRef] === d.id)) throw new Error('Pegawai sudah punya riwayat. Ubah statusnya menjadi Nonaktif saja.');
+      if (d.hapus === 'Tingkatan' && db.Pegawai.some(p => p.tingkatanId === d.id)) throw new Error('Tingkatan masih dipakai pegawai.');
       if (confirm('Hapus data ini?')) { await hapus(d.hapus, d.id); if (edit === d.id) edit = null; render(); }
     }
     else if (d.slip) bukaSlip(d.slip);
@@ -295,6 +330,7 @@ document.addEventListener('click', e => {
 });
 
 document.addEventListener('change', e => {
+  if (e.target.name === 'pegawaiId') isiOpsiKegiatan();
   if (e.target.id === 'bulan' && e.target.value) { bulan = e.target.value; edit = null; render(); }
 });
 
