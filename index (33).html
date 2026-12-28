@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Penggajian Pesantren</title>
+<style>
+:root{--hijau:#0f6b4f;--muda:#e8f3ee;--garis:#d9e2de;--teks:#1d2b26;--merah:#b42318}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,sans-serif;background:#f6f8f7;color:var(--teks)}
+header{background:var(--hijau);color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+header h1{font-size:18px;margin:0}
+nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid var(--garis)}
+nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--teks);padding:12px 16px;border-radius:0;white-space:nowrap}
+nav button.on{border-color:var(--hijau);color:var(--hijau);font-weight:700}
+main{max-width:900px;margin:auto;padding:14px}
+.kartu{background:#fff;border:1px solid var(--garis);border-radius:10px;padding:14px;margin-bottom:14px}
+h2{font-size:16px;margin:0 0 10px}
+label{display:block;font-size:13px;margin-bottom:8px}
+input,select{width:100%;padding:9px;border:1px solid var(--garis);border-radius:8px;font:inherit;margin-top:3px;background:#fff}
+button{font:inherit;cursor:pointer;background:var(--hijau);color:#fff;border:0;border-radius:8px;padding:9px 14px}
+button.kecil{padding:5px 9px;font-size:13px;margin:2px}
+button.abu{background:var(--muda);color:var(--hijau)}
+button.merah{background:#fdecea;color:var(--merah)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 10px}
+.gulir{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{padding:8px;border-bottom:1px solid var(--garis);text-align:left;vertical-align:top}
+.r{text-align:right;white-space:nowrap}
+.stat b{display:block;font-size:22px;color:var(--hijau)}
+.redup{color:#6b7c75;font-size:13px}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:#1d2b26;color:#fff;padding:10px 16px;border-radius:8px;display:none;z-index:9;max-width:90%}
+#tunggu{position:fixed;inset:0;background:#fff9;display:none;align-items:center;justify-content:center;font-weight:700;z-index:8}
+dialog{border:0;border-radius:10px;width:min(480px,94%);padding:18px}
+[hidden]{display:none!important}
+@media print{body>*:not(dialog){display:none!important}dialog{position:static;width:100%;max-height:none}.noprint{display:none}}
+</style>
+</head>
+<body>
+<header><h1>💰 Penggajian Pesantren</h1>
+  <div id="alat" hidden><button class="kecil abu" id="muat">Muat ulang</button><button class="kecil abu" id="keluar">Keluar</button></div>
+</header>
+
+<main id="masuk">
+  <form class="kartu" id="fMasuk">
+    <h2>Masuk</h2>
+    <label>URL Web App GAS<input id="url" type="url" required placeholder="https://script.google.com/macros/s/.../exec"></label>
+    <label>Kata kunci<input id="kunci" type="password" required></label>
+    <button>Masuk</button>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <nav id="nav"></nav>
+  <main id="isi"></main>
+</div>
+<dialog id="slip"></dialog>
+<div id="tunggu">Memproses…</div>
+<div id="toast"></div>
+
+<script>
+// Boleh isi URL di sini agar tidak perlu diketik lagi. JANGAN tulis kata kunci di sini.
+const URL_GAS = '';
+
+const $ = s => document.querySelector(s);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const rp = n => (n < 0 ? '-Rp' : 'Rp') + Math.abs(Math.round(n)).toLocaleString('id-ID');
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+const KATEGORI = { mengajar:'Mengajar', ekstra:'Kegiatan Ekstra', lain:'Kegiatan Lain', potongan:'Potongan' };
+const SATUAN = ['jam', 'pertemuan', 'kegiatan', 'hari', 'bulan', 'kali'];
+const TAB = { beranda:'Beranda', input:'Input Bulanan', gaji:'Gaji & Slip', pegawai:'Pegawai', kegiatan:'Kegiatan' };
+
+let db = { Pegawai:[], Kegiatan:[], Realisasi:[], Slip:[] };
+let tab = 'beranda', edit = null;
+const hariIni = new Date();
+let bulan = hariIni.getFullYear() + '-' + String(hariIni.getMonth() + 1).padStart(2, '0');
+
+/* ---------- komunikasi dengan gudang data ---------- */
+async function api(isi) {
+  $('#tunggu').style.display = 'flex';
+  try {
+    // tanpa header khusus supaya tidak kena blokir CORS
+    const res = await fetch(sessionStorage.url, { method:'POST', body: JSON.stringify({ ...isi, kunci: sessionStorage.kunci }) });
+    const j = await res.json();
+    if (!j.ok) throw new Error(j.pesan);
+    return j;
+  } finally { $('#tunggu').style.display = 'none'; }
+}
+async function muatSemua() { db = (await api({ aksi:'semua' })).data; }
+async function simpan(tabel, data) {
+  await api({ aksi:'simpan', tabel, data });
+  const i = db[tabel].findIndex(x => x.id === data.id);
+  i < 0 ? db[tabel].push(data) : db[tabel][i] = data;
+}
+async function hapus(tabel, id) {
+  await api({ aksi:'hapus', tabel, id });
+  db[tabel] = db[tabel].filter(x => x.id !== id);
+}
+function pesan(t) {
+  const el = $('#toast'); el.textContent = t; el.style.display = 'block';
+  clearTimeout(pesan.t); pesan.t = setTimeout(() => el.style.display = 'none', 3500);
+}
+
+/* ---------- perhitungan gaji ---------- */
+const slipDari = pid => db.Slip.find(s => s.bulan === bulan && s.pegawaiId === pid);
+function hitung(p) {
+  const rincian = [{ kategori:'tetap', nama:'Gaji Tetap', jumlah:1, satuan:'bulan', tarif:p.gajiTetap, subtotal:p.gajiTetap }];
+  db.Realisasi.filter(r => r.bulan === bulan && r.pegawaiId === p.id).forEach(r => {
+    const tanda = r.kategori === 'potongan' ? -1 : 1;
+    rincian.push({ kategori:r.kategori, nama:r.namaKegiatan + (r.keterangan ? ' (' + r.keterangan + ')' : ''), jumlah:r.jumlah, satuan:r.satuan, tarif:r.tarif, subtotal: tanda * Math.round(r.jumlah * r.tarif) });
+  });
+  return rincian;
+}
+function daftarGaji() {
+  const ids = new Set([
+    ...db.Pegawai.filter(p => p.aktif === 'ya').map(p => p.id),
+    ...db.Realisasi.filter(r => r.bulan === bulan).map(r => r.pegawaiId),
+    ...db.Slip.filter(s => s.bulan === bulan).map(s => s.pegawaiId)
+  ]);
+  return [...ids].map(id => {
+    const s = slipDari(id);
+    if (s) return { id, nama:s.nama, jabatan:s.jabatan, rincian:JSON.parse(s.rincian), total:s.total, slip:s };
+    const p = db.Pegawai.find(x => x.id === id);
+    if (!p) return null;
+    const rincian = hitung(p);
+    return { id, nama:p.nama, jabatan:p.jabatan, rincian, total: rincian.reduce((a, b) => a + b.subtotal, 0) };
+  }).filter(Boolean).sort((a, b) => a.nama.localeCompare(b.nama));
+}
+const jumlahKat = (g, k) => g.rincian.filter(x => x.kategori === k).reduce((a, b) => a + b.subtotal, 0);
+
+/* ---------- tampilan ---------- */
+const opsi = (daftar, pilih) => daftar.map(([v, t]) => `<option value="${esc(v)}" ${v === pilih ? 'selected' : ''}>${esc(t)}</option>`).join('');
+const pilihBulan = () => `<label>Bulan<input type="month" id="bulan" value="${bulan}"></label>`;
+const tabel = (kepala, baris) => `<div class="gulir"><table><tr>${kepala}</tr>${baris || '<tr><td colspan="9" class="redup">Belum ada data.</td></tr>'}</table></div>`;
+const aksi = (t, id) => `<button class="kecil abu" data-ubah="${esc(id)}">Ubah</button><button class="kecil merah" data-hapus="${t}" data-id="${esc(id)}">Hapus</button>`;
+const tombolForm = () => `<button>${edit ? 'Simpan Perubahan' : 'Tambah'}</button> ${edit ? '<button type="button" class="abu" data-batal>Batal</button>' : ''}`;
+
+const HALAMAN = {
+  beranda() {
+    const g = daftarGaji();
+    const total = g.reduce((a, b) => a + b.total, 0);
+    const dibayar = g.filter(x => x.slip).reduce((a, b) => a + b.total, 0);
+    const kotak = (t, v) => `<div class="kartu stat">${t}<b>${v}</b></div>`;
+    return `<div class="kartu">${pilihBulan()}</div><div class="grid">
+      ${kotak('Pegawai digaji', g.length)}${kotak('Total gaji', rp(total))}${kotak('Sudah dibayar', rp(dibayar))}${kotak('Belum dibayar', rp(total - dibayar))}</div>`;
+  },
+  pegawai() {
+    const p = db.Pegawai.find(x => x.id === edit) || { aktif:'ya' };
+    return `<form class="kartu" id="fPegawai"><h2>${edit ? 'Ubah' : 'Tambah'} Pegawai</h2><div class="grid">
+      <label>Nama<input name="nama" required value="${esc(p.nama)}"></label>
+      <label>Jabatan<input name="jabatan" value="${esc(p.jabatan)}"></label>
+      <label>Gaji tetap per bulan (Rp)<input name="gajiTetap" type="number" min="0" required value="${p.gajiTetap ?? 0}"></label>
+      <label>No. WhatsApp<input name="noWa" inputmode="tel" value="${esc(p.noWa)}"></label>
+      <label>Status<select name="aktif">${opsi([['ya','Aktif'],['tidak','Nonaktif']], p.aktif)}</select></label>
+      </div>${tombolForm()}</form>
+      <div class="kartu">${tabel('<th>Nama</th><th class="r">Gaji tetap</th><th></th>',
+        db.Pegawai.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc(x.jabatan)}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.gajiTetap)}</td><td>${aksi('Pegawai', x.id)}</td></tr>`).join(''))}</div>`;
+  },
+  kegiatan() {
+    const k = db.Kegiatan.find(x => x.id === edit) || { aktif:'ya', kategori:'mengajar', satuan:'jam' };
+    return `<form class="kartu" id="fKegiatan"><h2>${edit ? 'Ubah' : 'Tambah'} Kegiatan</h2><div class="grid">
+      <label>Nama kegiatan<input name="nama" required value="${esc(k.nama)}" placeholder="Mis. Mengajar Diniyah"></label>
+      <label>Kategori<select name="kategori">${opsi(Object.entries(KATEGORI), k.kategori)}</select></label>
+      <label>Satuan<select name="satuan">${opsi(SATUAN.map(s => [s, s]), k.satuan)}</select></label>
+      <label>Tarif per satuan (Rp)<input name="tarif" type="number" min="0" required value="${k.tarif ?? ''}"></label>
+      <label>Status<select name="aktif">${opsi([['ya','Aktif'],['tidak','Nonaktif']], k.aktif)}</select></label>
+      </div>${tombolForm()}</form>
+      <div class="kartu">${tabel('<th>Kegiatan</th><th class="r">Tarif</th><th></th>',
+        db.Kegiatan.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${esc(KATEGORI[x.kategori])}${x.aktif === 'ya' ? '' : ' · nonaktif'}</div></td><td class="r">${rp(x.tarif)}/${esc(x.satuan)}</td><td>${aksi('Kegiatan', x.id)}</td></tr>`).join(''))}</div>`;
+  },
+  input() {
+    const r = db.Realisasi.find(x => x.id === edit) || {};
+    const pg = db.Pegawai.filter(p => p.aktif === 'ya' || p.id === r.pegawaiId);
+    const kg = db.Kegiatan.filter(k => k.aktif === 'ya' || k.id === r.kegiatanId);
+    const nama = id => (db.Pegawai.find(p => p.id === id) || {}).nama || '?';
+    return `<form class="kartu" id="fInput"><h2>${edit ? 'Ubah' : 'Catat'} Kegiatan</h2><div class="grid">
+      ${pilihBulan()}
+      <label>Pegawai<select name="pegawaiId" required><option value="">- pilih -</option>${opsi(pg.map(p => [p.id, p.nama]), r.pegawaiId)}</select></label>
+      <label>Kegiatan<select name="kegiatanId" required><option value="">- pilih -</option>${opsi(kg.map(k => [k.id, `${k.nama} (${rp(k.tarif)}/${k.satuan})`]), r.kegiatanId)}</select></label>
+      <label>Jumlah<input name="jumlah" type="number" min="0.01" step="0.01" required value="${r.jumlah ?? ''}"></label>
+      <label>Keterangan<input name="keterangan" value="${esc(r.keterangan)}"></label>
+      </div>${tombolForm()}</form>
+      <div class="kartu">${tabel('<th>Pegawai / Kegiatan</th><th class="r">Nilai</th><th></th>',
+        db.Realisasi.filter(x => x.bulan === bulan).slice().reverse().map(x => `<tr><td>${esc(nama(x.pegawaiId))}<div class="redup">${esc(x.namaKegiatan)} · ${x.jumlah} ${esc(x.satuan)} ${esc(x.keterangan)}</div></td><td class="r">${x.kategori === 'potongan' ? '-' : ''}${rp(x.jumlah * x.tarif)}</td><td>${slipDari(x.pegawaiId) ? '🔒 dibayar' : aksi('Realisasi', x.id)}</td></tr>`).join(''))}</div>`;
+  },
+  gaji() {
+    const g = daftarGaji();
+    return `<div class="kartu">${pilihBulan()}<button class="abu" data-csv>Unduh CSV</button></div>
+      <div class="kartu">${tabel('<th>Nama</th><th class="r">Total</th><th></th>',
+        g.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${x.slip ? '✅ Dibayar ' + esc(x.slip.tanggalBayar) : '⏳ Belum dibayar'}</div></td><td class="r">${rp(x.total)}</td><td><button class="kecil" data-slip="${esc(x.id)}">Slip</button></td></tr>`).join(''))}</div>`;
+  }
+};
+
+function render() {
+  $('#nav').innerHTML = Object.entries(TAB).map(([k, t]) => `<button data-tab="${k}" class="${k === tab ? 'on' : ''}">${t}</button>`).join('');
+  $('#isi').innerHTML = HALAMAN[tab]();
+}
+
+/* ---------- slip gaji ---------- */
+function bukaSlip(id) {
+  const g = daftarGaji().find(x => x.id === id);
+  if (!g) return;
+  const d = $('#slip');
+  d.dataset.id = id;
+  d.innerHTML = `<h2>Slip Gaji ${esc(bulan)}</h2><p>${esc(g.nama)}<br><span class="redup">${esc(g.jabatan)}</span></p>
+    <table>${g.rincian.map(x => `<tr><td>${esc(x.nama)}<div class="redup">${x.kategori === 'tetap' ? '' : `${x.jumlah} ${esc(x.satuan)} × ${rp(x.tarif)}`}</div></td><td class="r">${rp(x.subtotal)}</td></tr>`).join('')}
+    <tr><th>TOTAL DITERIMA</th><th class="r">${rp(g.total)}</th></tr></table>
+    <p class="noprint">
+      ${g.slip ? '<button class="kecil merah" data-batalbayar>Batalkan pembayaran</button>' : '<button class="kecil" data-bayar>Tandai dibayar & kunci</button>'}
+      <button class="kecil abu" data-cetak>Cetak / PDF</button>
+      <button class="kecil abu" data-wa>Kirim WA</button>
+      <button class="kecil abu" data-tutup>Tutup</button></p>`;
+  if (!d.open) d.showModal();
+}
+function kirimWa(g) {
+  const p = db.Pegawai.find(x => x.id === g.id) || {};
+  let no = String(p.noWa || '').replace(/\D/g, '');
+  if (no.startsWith('0')) no = '62' + no.slice(1);
+  const teks = `*SLIP GAJI ${bulan}*\n${g.nama}\n\n` + g.rincian.map(x => `${x.nama}: ${rp(x.subtotal)}`).join('\n') + `\n\n*TOTAL: ${rp(g.total)}*`;
+  window.open(`https://wa.me/${no}?text=${encodeURIComponent(teks)}`, '_blank');
+}
+function unduhCsv() {
+  const sel = v => { let s = String(v); if (typeof v !== 'number' && /^[=+\-@]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const baris = [['Nama','Jabatan','Gaji Tetap', ...Object.values(KATEGORI), 'Total', 'Status'],
+    ...daftarGaji().map(g => [g.nama, g.jabatan, jumlahKat(g, 'tetap'), ...Object.keys(KATEGORI).map(k => jumlahKat(g, k)), g.total, g.slip ? 'Dibayar' : 'Belum'])];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob(['\ufeff' + baris.map(r => r.map(sel).join(',')).join('\n')], { type:'text/csv' }));
+  a.download = `gaji-${bulan}.csv`; a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+/* ---------- aksi pengguna ---------- */
+async function jalankan(fn) {
+  try { await fn(); } catch (e) { pesan('Gagal: ' + e.message); }
+}
+
+document.addEventListener('submit', e => {
+  e.preventDefault();
+  const f = e.target, v = Object.fromEntries(new FormData(f));
+  jalankan(async () => {
+    if (f.id === 'fMasuk') {
+      sessionStorage.url = $('#url').value.trim();
+      sessionStorage.kunci = $('#kunci').value;
+      await muatSemua();
+      try { localStorage.urlGas = sessionStorage.url; } catch (_) {}
+      return tampilApp();
+    }
+    const id = edit || uid();
+    if (f.id === 'fPegawai') await simpan('Pegawai', { id, ...v, gajiTetap: Number(v.gajiTetap) });
+    if (f.id === 'fKegiatan') await simpan('Kegiatan', { id, ...v, tarif: Number(v.tarif) });
+    if (f.id === 'fInput') {
+      if (slipDari(v.pegawaiId)) throw new Error('Gaji bulan ini sudah dibayar. Batalkan dulu di menu Gaji.');
+      const k = db.Kegiatan.find(x => x.id === v.kegiatanId);
+      const lama = db.Realisasi.find(x => x.id === edit);
+      // tarif disalin saat dicatat, jadi perubahan tarif tidak mengubah data lama
+      const asal = lama && lama.kegiatanId === k.id ? lama : { namaKegiatan:k.nama, kategori:k.kategori, satuan:k.satuan, tarif:k.tarif };
+      await simpan('Realisasi', { id, bulan, pegawaiId:v.pegawaiId, kegiatanId:k.id, namaKegiatan:asal.namaKegiatan, kategori:asal.kategori, satuan:asal.satuan, tarif:asal.tarif, jumlah:Number(v.jumlah), keterangan:v.keterangan });
+    }
+    edit = null; render(); pesan('Tersimpan');
+  });
+});
+
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  jalankan(async () => {
+    if (b.id === 'keluar') { sessionStorage.clear(); location.reload(); }
+    else if (b.id === 'muat') { await muatSemua(); render(); pesan('Data diperbarui'); }
+    else if (d.tab) { tab = d.tab; edit = null; render(); }
+    else if (d.ubah) { edit = d.ubah; render(); window.scrollTo(0, 0); }
+    else if ('batal' in d) { edit = null; render(); }
+    else if (d.hapus) {
+      const kunciRef = { Pegawai:'pegawaiId' }[d.hapus];
+      if (kunciRef && [...db.Realisasi, ...db.Slip].some(x => x[kunciRef] === d.id)) throw new Error('Pegawai sudah punya riwayat. Ubah statusnya menjadi Nonaktif saja.');
+      if (confirm('Hapus data ini?')) { await hapus(d.hapus, d.id); if (edit === d.id) edit = null; render(); }
+    }
+    else if (d.slip) bukaSlip(d.slip);
+    else if ('csv' in d) unduhCsv();
+    else if ('tutup' in d) $('#slip').close();
+    else if ('cetak' in d) window.print();
+    else if ('wa' in d) kirimWa(daftarGaji().find(x => x.id === $('#slip').dataset.id));
+    else if ('bayar' in d || 'batalbayar' in d) {
+      const id = $('#slip').dataset.id;
+      const bayar = 'bayar' in d;
+      if (!confirm(bayar ? 'Tandai gaji ini sudah dibayar?' : 'Batalkan pembayaran ini?')) return;
+      await muatSemua(); // ambil data terbaru sebelum mengunci
+      if (bayar) {
+        const g = daftarGaji().find(x => x.id === id);
+        if (!g.slip) await simpan('Slip', { id: bulan + '_' + id, bulan, pegawaiId:id, nama:g.nama, jabatan:g.jabatan, rincian:JSON.stringify(g.rincian), total:g.total, tanggalBayar:new Date().toLocaleDateString('id-ID') });
+      } else await hapus('Slip', bulan + '_' + id);
+      render(); bukaSlip(id);
+    }
+  });
+});
+
+document.addEventListener('change', e => {
+  if (e.target.id === 'bulan' && e.target.value) { bulan = e.target.value; edit = null; render(); }
+});
+
+function tampilApp() {
+  $('#masuk').hidden = true; $('#app').hidden = false; $('#alat').hidden = false;
+  render();
+}
+
+(function mulai() {
+  let tersimpan = '';
+  try { tersimpan = localStorage.urlGas || ''; } catch (_) {}
+  $('#url').value = URL_GAS || tersimpan;
+  if (sessionStorage.kunci) jalankan(async () => { await muatSemua(); tampilApp(); });
+})();
+</script>
+</body>
+</html>
